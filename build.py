@@ -348,7 +348,8 @@ home_body = view_chooser + hero(
     "Little Rock · Three Clubs, One Community",
     ["Find your", '<span class="serif">fit</span>'],
     "Tennis players who love yoga. Basketball players who swim. Lifters who swear by Pilates. Whatever your thing, you'll find it here — the most options, the best equipment, and the most knowledgeable staff in Central Arkansas.",
-    img=f"{IMG}/woman_lifting_weights_little_rock_athletic_club.jpg",
+    video="assets/video/tac-hero.mp4",
+    poster=f"{IMG}/tac-hero-poster.jpg",
     actions=[
         ("Start a Free Trial", "join.html#trial", True, "only-guest"),
         ("See the Possibilities", "clubs.html", False, "only-guest"),
