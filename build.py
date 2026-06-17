@@ -7,6 +7,90 @@ IMG = "assets/img"
 V = str(int(time.time()))
 
 LOGO_SVG = open(os.path.join(OUT, "assets/img/tac-mark.svg")).read()
+CONTENT = os.path.join(os.path.dirname(__file__), "content")
+
+import glob as _glob, re as _re
+
+
+def _parse_md(path):
+    """Parse a Markdown file with frontmatter → (meta dict, body html)."""
+    raw = open(path, encoding="utf-8").read()
+    meta, body = {}, raw
+    m = _re.match(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", raw, _re.S)
+    if m:
+        for line in m.group(1).split("\n"):
+            if ":" in line:
+                k, _, v = line.partition(":")
+                meta[k.strip()] = v.strip().strip('"').strip("'")
+        body = m.group(2)
+    return meta, _md_to_html(body.strip())
+
+
+def _md_to_html(md):
+    """Minimal, safe Markdown → HTML (headings, bold, italic, links, lists, paragraphs)."""
+    md = md.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    out, lines, i = [], md.split("\n"), 0
+    while i < len(lines):
+        ln = lines[i]
+        if _re.match(r"^\s*[-*]\s+", ln):
+            items = []
+            while i < len(lines) and _re.match(r"^\s*[-*]\s+", lines[i]):
+                items.append("<li>" + _inline(_re.sub(r"^\s*[-*]\s+", "", lines[i])) + "</li>"); i += 1
+            out.append("<ul>" + "".join(items) + "</ul>"); continue
+        h = _re.match(r"^(#{1,4})\s+(.*)$", ln)
+        if h:
+            lvl = len(h.group(1)); out.append(f"<h{lvl+1}>{_inline(h.group(2))}</h{lvl+1}>"); i += 1; continue
+        if ln.strip() == "":
+            i += 1; continue
+        para = [ln]; i += 1
+        while i < len(lines) and lines[i].strip() and not _re.match(r"^(#{1,4}\s|\s*[-*]\s)", lines[i]):
+            para.append(lines[i]); i += 1
+        out.append("<p>" + _inline(" ".join(para)) + "</p>")
+    return "\n".join(out)
+
+
+def _inline(t):
+    t = _re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", t)
+    t = _re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<em>\1</em>", t)
+    t = _re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', t)
+    return t
+
+
+def load_collection(folder):
+    """Load every .md in content/<folder>, newest first by date."""
+    items = []
+    for p in _glob.glob(os.path.join(CONTENT, folder, "*.md")):
+        meta, body = _parse_md(p)
+        meta["_slug"] = os.path.splitext(os.path.basename(p))[0]
+        meta["_body"] = body
+        items.append(meta)
+    items.sort(key=lambda m: m.get("date", ""), reverse=True)
+    return items
+
+
+def cms_img(path):
+    """Normalize a CMS-stored media path (/assets/img/x.jpg) to a root-relative URL."""
+    return (path or "").lstrip("/") or f"{IMG}/community_little_rock_athletic.jpg"
+
+
+def cms_link(path):
+    """Normalize a CMS-stored internal link (/join.html) for use on root-level pages."""
+    p = (path or "#").strip()
+    if p.startswith(("http", "#", "mailto:", "tel:")):
+        return p
+    return p.lstrip("/") or "#"
+
+
+def fix_subpaths(html):
+    """For pages served from /blog/, rewrite root-absolute CMS links/media to ../ ."""
+    html = _re.sub(r'(href|src)="/(?!/)', r'\1="../', html)
+    return html
+
+
+def fmt_date(d):
+    months = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    m = _re.match(r"(\d{4})-(\d{2})-(\d{2})", d or "")
+    return f"{months[int(m.group(2))]} {int(m.group(3))}, {m.group(1)}" if m else (d or "")
 
 
 def brand_logo(cls=""):
@@ -41,6 +125,7 @@ MENU = [
     ("Youth", "youth.html"),
     ("Amenities", "amenities.html"),
     ("Happenings", "happenings.html"),
+    ("Blog", "blog.html"),
     ("About", "about.html"),
     ("Hours", "hours.html"),
     ("Careers", "careers.html"),
@@ -161,6 +246,7 @@ def footer_html():
           <a href="therapy.html">Therapy &amp; Massage</a>
           <a href="youth.html">Youth &amp; Camps</a>
           <a href="happenings.html">Happenings</a>
+          <a href="blog.html">Blog</a>
           <a href="about.html">About</a>
           <a href="hours.html">Hours</a>
           <a href="careers.html">Careers</a>
@@ -343,6 +429,79 @@ CORE_VALUES = [
     ("Care", "Caring is in the DNA of our club — from leadership to staff to the members we serve. Genuinely good people gravitate here. When they do, we hire them, slap a name badge on them, and keep them around a long time."),
 ]
 
+# ============================================================ CMS CONTENT
+EVENTS = load_collection("events")
+POSTS = load_collection("blog")
+
+
+def blog_index_body():
+    if not POSTS:
+        cards = '<p class="body-copy">No posts yet — check back soon.</p>'
+    else:
+        cards = ""
+        for i, p in enumerate(POSTS):
+            num = f'<span class="card__num">{fmt_date(p.get("date"))} · {p.get("author","")}</span>'
+            cards += (f'<a class="card" href="blog/{p["_slug"]}.html"><div class="card__media card__media--wide">'
+                      f'<img src="{cms_img(p.get("image"))}" alt="{p.get("title","")}" loading="lazy">{num}'
+                      f'<div class="card__label"><h3>{p.get("title","")}</h3></div></div>'
+                      f'<div class="card__below"><p>{p.get("excerpt","")}</p></div></a>')
+    return hero(
+        "The Athletic Clubs Blog", ["Club news &amp;", '<span class="serif">stories</span>'],
+        "Member spotlights, training tips, club news and a little behind-the-scenes fun — fresh from all three clubs.",
+        img=f"{IMG}/community_little_rock_athletic.jpg", crumb="Blog",
+        actions=[("Join the club", "join.html#trial", True)], page=True,
+    ) + f"""
+<section class="section"><div class="wrap">
+  <div class="cards-head"><div><p class="eyebrow"><span class="num">01</span> Latest from the clubs</p><h2 class="h-display reveal" style="font-size:clamp(34px,4.6vw,72px)">On the <span class="serif">blog</span></h2></div></div>
+  <div class="card-grid" data-stagger>{cards}</div>
+</div></section>
+""" + cta_band('Come be part of the <span class="serif">story</span>', "There's always something happening across our three clubs. Start with a free trial.", f"{IMG}/family_pool_athletic_club.jpg")
+
+
+def blog_post_body(p):
+    others = "".join(
+        f'<a class="row-item" href="../blog/{o["_slug"]}.html"><span class="row-item__idx">→</span>'
+        f'<span class="row-item__title">{o.get("title","")}</span>'
+        f'<span class="row-item__desc">{o.get("excerpt","")}</span><span class="row-item__arrow">→</span></a>'
+        for o in POSTS if o["_slug"] != p["_slug"])[:3] if len(POSTS) > 1 else ""
+    more = f"""
+<section class="section section--light"><div class="wrap">
+  <div class="cards-head"><div><p class="eyebrow"><span class="num">02</span> Keep reading</p><h2 class="h-display reveal" style="font-size:clamp(30px,3.4vw,52px)">More from <span class="serif">the blog</span></h2></div>
+  <a class="inline-link reveal" href="../blog.html">All posts →</a></div><div class="rows reveal">{others}</div>
+</div></section>""" if others else ""
+    return f"""
+<section class="hero hero--page hero--post">
+  <div class="hero__media"><img src="../{cms_img(p.get('image'))}" alt=""></div>
+  <div class="hero__crumb"><div><a href="../index.html">Home</a> &nbsp;/&nbsp; <a href="../blog.html">Blog</a></div></div>
+  <div class="hero__inner">
+    <p class="hero__kicker">{fmt_date(p.get('date'))} &nbsp;·&nbsp; {p.get('author','The Athletic Clubs')}</p>
+    <h1 class="hero__title"><span class="ln"><span style="transition-delay:.12s">{p.get('title','')}</span></span></h1>
+  </div>
+  <div class="hero__scroll" aria-hidden="true"></div>
+</section>
+<section class="section section--tight"><div class="wrap" style="max-width:760px">
+  <div class="post-body reveal">{p['_body']}</div>
+  <div class="reveal" style="margin-top:40px"><a class="btn btn--solid" href="../blog.html">← Back to the blog</a></div>
+</div></section>
+{more}
+""" + cta_band('Where commitment meets <span class="serif">community</span>', "Like what you're reading? Come see it in person with a free trial.", f"../{IMG}/community_little_rock_athletic.jpg")
+
+
+def page_sub(filename, title, desc, body):
+    """Build a page that lives in a subfolder (blog/<slug>.html) — rewrite all paths up one level."""
+    html = head(title, desc) + header_html("blog.html") + body + footer_html()
+    # 1) root-absolute CMS paths (/join.html, /assets/..) → ../
+    html = _re.sub(r'(href|src)="/(?!/)', r'\1="../', html)
+    # 2) relative asset refs (assets/.. and assets/..?v=) → ../assets/..
+    html = _re.sub(r'(href|src)="assets/', r'\1="../assets/', html)
+    # 3) relative single-segment page links (tennis.html, index.html, blog.html) → ../
+    html = _re.sub(r'(href)="([a-z0-9-]+\.html)(#[^"]*)?"', r'\1="../\2\3"', html)
+    os.makedirs(os.path.join(OUT, "blog"), exist_ok=True)
+    with open(os.path.join(OUT, filename), "w") as f:
+        f.write(html)
+    print("built", filename)
+
+
 # ============================================================ HOME
 home_body = view_chooser + hero(
     "Little Rock · Three Clubs, One Community",
@@ -411,9 +570,7 @@ home_body = view_chooser + hero(
       <h2 class="h-display reveal" style="font-size:clamp(34px,4.6vw,72px)">This season at <span class="serif">the clubs</span></h2></div>
     <a class="inline-link reveal" href="happenings.html">View all happenings →</a></div>
     <div class="card-grid" data-stagger>
-      <a class="card" href="happenings.html"><div class="card__media card__media--wide"><img src="{IMG}/summerart.png" alt="Summer Camps" loading="lazy"><div class="card__label"><h3>Summer Camps</h3></div></div><div class="card__below"><p>A whole summer packed with excitement for the kiddos at Athletic and Racquet.</p></div></a>
-      <a class="card" href="happenings.html"><div class="card__media card__media--wide"><img src="{IMG}/adult_power_hour_happenings_thumb.png" alt="Adult Power Hour" loading="lazy"><div class="card__label"><h3>Adult Power Hour</h3></div></div><div class="card__below"><p>A new series designed for adults to train, sweat and connect.</p></div></a>
-      <a class="card" href="happenings.html"><div class="card__media card__media--wide"><img src="{IMG}/best_level_digital_happenings_thumb.png" alt="Best Level" loading="lazy"><div class="card__label"><h3>Best Level @ Athletic</h3></div></div><div class="card__below"><p>Something changes in your 40s and 50s. Best Level meets you there.</p></div></a>
+      {''.join(f'<a class="card" href="{cms_link(e.get("link","happenings.html"))}"><div class="card__media card__media--wide"><img src="{cms_img(e.get("image"))}" alt="{e.get("title","")}" loading="lazy"><div class="card__label"><h3>{e.get("title","")}</h3></div></div><div class="card__below"><p>{e.get("_body","")[3:-4][:130]}</p></div></a>' for e in EVENTS[:3])}
     </div>
   </div>
 </section>
@@ -859,17 +1016,7 @@ proshop_body = amenity_page("pro-shop", "Pro Shop",
     [("Gear up &amp; <span class=\"serif\">try before you buy</span>", ["For paddle players we carry Vulcan, Onix and Head. We offer racquet-stringing services, and our “try before you buy” rental program lets you take racquets and paddles for a day or overnight before you commit."], "paddles.png", False)],
     "Pro Shop")
 
-# ============================================================ HAPPENINGS
-HAPPENINGS = [
-    ("Summer Camps", "summerart.png", "A whole summer packed with excitement for the kiddos at Athletic and Racquet — sports, arts, swimming and friends."),
-    ("Adult Power Hour", "adult_power_hour_happenings_thumb.png", "A new series designed for adults to train, sweat and connect in one high-energy hour."),
-    ("Summer League Swim Team", "summer_league_2025-digital_happenings_thumb.png", "The League is made up of neighborhood teams — fun, friendly competition all summer long."),
-    ("Junior Pickleball Camps", "pball_summer_camp_2024_happenings_thumb.png", "The ultimate blend of skills, games and fun for young picklers at the Athletic Club."),
-    ("Best Level @ Athletic", "best_level_digital_happenings_thumb.png", "Something changes in your 40s and 50s. Best Level meets women 45+ right where they are."),
-    ("Summer Celebration @ Racquet", "summer_celebration_2025_happenings_thumbnail.png", "Jump into summer fun at the Racquet Club — food, games and a fantastic social scene."),
-    ("Rad Dad Rally @ Athletic", "rad_dad_rally_happenings_thumb.png", "Calling all dads and kids — it's time to team up for a one-of-a-kind day at the club."),
-    ("Junior Pickleball Kick-Off Tournament", "jr_pball_tournament_happenings_thumb.png", "Rally, compete and chill with some sweet prizes on the line. Young picklers, this one's for you."),
-]
+# ============================================================ HAPPENINGS (CMS-driven)
 happenings_body = hero(
     "Happenings", ["Always something", '<span class="serif">going on</span>'],
     "Camps, leagues, tournaments, themed mixers and family celebrations. There's always a reason to come to the club — and bring the whole crew.",
@@ -879,7 +1026,7 @@ happenings_body = hero(
 <section class="section"><div class="wrap">
   <div class="cards-head"><div><p class="eyebrow"><span class="num">01</span> What's on</p><h2 class="h-display reveal" style="font-size:clamp(34px,4.6vw,72px)">This season at <span class="serif">the clubs</span></h2></div></div>
   <div class="card-grid" data-stagger>
-    {''.join(f'<div class="card"><div class="card__media card__media--wide"><img src="{IMG}/{im}" alt="{t}" loading="lazy"><div class="card__label"><h3>{t}</h3></div></div><div class="card__below"><p>{d}</p></div></div>' for t,im,d in HAPPENINGS)}
+    {''.join(f'<a class="card" href="{cms_link(e.get("link","#"))}"><div class="card__media card__media--wide"><img src="{cms_img(e.get("image"))}" alt="{e.get("title","")}" loading="lazy"><span class="card__num">{fmt_date(e.get("date"))}{" · "+e.get("club") if e.get("club") else ""}</span><div class="card__label"><h3>{e.get("title","")}</h3></div></div><div class="card__below"><p>{e.get("_body","")[3:-4]}</p></div></a>' for e in EVENTS)}
   </div>
 </div></section>
 """ + cta_band('There\'s always room for <span class="serif">one more</span>', "Members and guests welcome at most happenings. Come Play On with us this season.", f"{IMG}/family_pool_athletic_club.jpg")
@@ -1015,8 +1162,16 @@ PAGES = [
     ("your-tools.html", "Member Tools | The Athletic Clubs", "Reserve courts and classes, manage guest passes, book strategy sessions and get the most from membership.", "", tools_body),
     ("privacy.html", "Privacy Policy | The Athletic Clubs", "How The Athletic Clubs collect, use and protect your information.", "", privacy_body),
     ("terms.html", "Terms of Use | The Athletic Clubs", "The terms that govern your use of our website and membership.", "", terms_body),
+    ("blog.html", "Blog | The Athletic Clubs", "Club news, member spotlights, training tips and behind-the-scenes fun from all three Athletic Clubs.", "blog.html", blog_index_body()),
 ]
 
 for fn, title, desc, active, body in PAGES:
     page(fn, title, desc, active, body)
-print("\nDone:", len(PAGES), "pages")
+
+# CMS-driven blog posts (live in /blog/)
+for p in POSTS:
+    page_sub(f"blog/{p['_slug']}.html",
+             f"{p.get('title','Post')} | The Athletic Clubs Blog",
+             p.get("excerpt", "")[:160], blog_post_body(p))
+
+print("\nDone:", len(PAGES) + len(POSTS), "pages (", len(POSTS), "blog posts )")
